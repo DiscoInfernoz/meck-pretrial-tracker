@@ -1,0 +1,13 @@
+services:
+  tracker:
+    build: .
+    container_name: meck-pretrial-tracker
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      COLLECT_HOUR: "6"          # daily collection, local time
+      COLLECT_ON_START: "1"      # also collect once when the container starts
+      REQUEST_DELAY: "0.5"       # seconds between requests to the Sheriff's site
