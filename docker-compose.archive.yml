@@ -1,0 +1,17 @@
+# Private arrest archive. Keep this off the public internet: it has no web UI
+# and stores names, photos and addresses.
+services:
+  archiver:
+    build:
+      context: .
+      dockerfile: Dockerfile.archive
+    container_name: meck-arrest-archive
+    restart: unless-stopped
+    volumes:
+      - ./archive-data:/archive
+    environment:
+      DAILY_AT: "23:30"          # nightly pull, local time
+      REQUEST_DELAY: "0.5"       # seconds between requests
+      BACKFILL_CHUNK_HOURS: "1"
+      VERIFY_EVERY_DAYS: "7"
+      PURGE_REMOVED: "1"         # delete records the Sheriff removes (expunctions)

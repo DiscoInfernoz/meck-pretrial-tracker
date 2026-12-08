@@ -1,0 +1,10 @@
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 ARCHIVE_DIR=/archive DATA_DIR=/archive TZ=America/New_York
+RUN pip install --no-cache-dir tzdata && useradd -r -u 10001 app && mkdir /archive
+WORKDIR /srv
+COPY archive ./archive
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod 755 /entrypoint.sh
+VOLUME /archive
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["python", "-m", "archive", "run"]
