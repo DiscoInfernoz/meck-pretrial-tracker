@@ -30,7 +30,7 @@ records are removed early, and the data is real-time.
 | `/Arrest/_Charges` | `arrestNum` | Charges: `Description, ArrestType` (e.g. `FELONY - CLASS F`, `MISDEMEANOR`, `TRAFFIC`, sometimes null), `BondType` (SEC, UNS, CASH, CUST, NONE, CONSOL), `BondAmount, CaseNumber, Process, MagistrateInitials` (empty in practice), `SequenceNum` |
 | `/Arrest/_Details` | `arrestNum, pid` | Personal details only. `ArrestedBy` (agency) and `ArrestedTime` are **always blank**. Not used. |
 | `/Arrest/_GetArrestNumberListByPid` | `pid` | Returned an empty list in testing. |
-| `/Inmate/_Search` | `pid, jid, activeOnly, firstName, lastName, prisType, max, page` | One row per jail stay for the person: `JID, ArrestNumber, IsActive (Y/N)`. **Cannot search by date.** |
+| `/Inmate/_Search` | `pid, jid, activeOnly, firstName, lastName, prisType, max, page` | One row per jail stay for the person: `JID, ArrestNumber, IsActive (Y/N), TotalRows`. **Cannot search by date.** With `activeOnly=true` and no other criterion it pages through **everyone currently in custody** (about 2,190 in Dec 2026, 22 pages of 100); used to refresh open stays cheaply. |
 | `/Inmate/_Summary` | `pid, jid` | `Committed`, `Released`, `TimeIn`, `TimeOut` as `/Date(epoch_ms)/` (true UTC epoch), `ImprisonmentStatus, OBID`, plus personal fields |
 | `/Inmate/_GetCharges` | `obid` | Charges on the stay: `Description, DISP` (A active, B bonded, E expired, I inactive), `ActualBailAmount, OrderType, Court, CourtDate, CaseNumber, OffenseCode` |
 | `/Inmate/_GetSentences` | (not yet explored) | Sentence details |
@@ -44,6 +44,13 @@ charge calls + about 60 inmate searches + about 130 summaries, roughly 250
 requests. That is about 3 minutes per day at a 0.5 s delay. A full 3-year
 backfill (about 1,100 days) is about 55 hours at that rate, so it must be
 resumable. Summaries of released stays never change; fetch them once.
+
+Smoke test, 1 Dec 2026, empty database: 86 arrests, 85 people, 210 stays in
+their 3-year histories; 382 requests in 4 min 24 s (about 0.69 s per request
+including the delay). The first day costs the most, because every person's
+whole stay history is new. Later days get cheaper as the same people recur,
+since each person's history and each closed stay are fetched only once.
+Expect roughly 45 to 55 hours for the whole window.
 
 ## Privacy rules for this project
 
