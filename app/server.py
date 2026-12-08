@@ -93,6 +93,8 @@ def _collect():
         collector.daily()
         with _cache_lock:
             _cache.clear()
+    except collector.CollectorBusy:
+        log.warning("skipping scheduled collection: another collector (e.g. a backfill) is running")
     except Exception:
         log.exception("scheduled collection failed")
 
