@@ -8,8 +8,9 @@ The public dashboard is optional.
 database backups. The work is light; most of the time it waits between polite
 requests.
 
-**Keys:** no API keys and no AI services. The only credential is a read-only
-GitHub deploy key, created on the VM by script 2.
+**Keys:** none. No API keys, no AI services, and no GitHub key: the repository
+is public, so the VM downloads the code over HTTPS. Collected data
+(`archive-data/`) is git-ignored and never leaves the VM.
 
 ## Steps
 
@@ -35,10 +36,15 @@ scp 2-setup-vm.sh meck@<vm-ip>:
 ssh -t meck@<vm-ip> 'sudo bash 2-setup-vm.sh'
 ```
 
-It installs Docker and prints a deploy key. Add the key on GitHub under
-**DiscoInfernoz/meck-pretrial-tracker → Settings → Deploy keys → Add deploy
-key**, with write access **unchecked**, then press Enter. It clones the
-`personal-archive` branch to `/opt/meck` and starts the archive.
+It installs Docker, clones the `personal-archive` branch to `/opt/meck`, starts
+the archive and schedules the nightly backup. It's safe to run again if it
+stops partway.
+
+**Can't SSH in from your PC?** The VM only accepts the keys that were in the
+Proxmox host's `/root/.ssh/authorized_keys` when it was created. Either connect
+from the host (**pve1 → Shell**, then `ssh meck@<vm-ip>`), or add your PC's
+public key under **VM → Cloud-Init → SSH public key**, click **Regenerate
+Image**, and reboot the VM.
 
 To also run the public dashboard on port 8080:
 

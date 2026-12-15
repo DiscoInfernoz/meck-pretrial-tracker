@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Run INSIDE THE VM with sudo. Installs Docker, sets the time zone, creates a
-# read-only GitHub deploy key, clones the repo and starts the archive.
+# Run INSIDE THE VM with sudo. Installs Docker, sets the time zone, clones the
+# repo and starts the archive. Safe to re-run: finished steps are skipped.
+#
+# The repository is public, so it's cloned over HTTPS with no key. For a
+# private fork, set REPO=git@github.com:<you>/<repo>.git and the script will
+# create a read-only deploy key for you to add on GitHub.
 #
 #   sudo bash 2-setup-vm.sh                 # archive only (default)
 #   sudo DEPLOY_TRACKER=1 bash 2-setup-vm.sh   # also the public dashboard on :8080
 set -euo pipefail
 
-REPO="${REPO:-git@github.com:DiscoInfernoz/meck-pretrial-tracker.git}"
+REPO="${REPO:-https://github.com/DiscoInfernoz/meck-pretrial-tracker.git}"
 BRANCH="${BRANCH:-personal-archive}"
 APP_DIR="${APP_DIR:-/opt/meck}"
 DEPLOY_TRACKER="${DEPLOY_TRACKER:-0}"
@@ -34,34 +38,37 @@ if ! command -v docker >/dev/null; then
 fi
 systemctl enable --now docker
 
-echo "== GitHub deploy key"
-mkdir -p /root/.ssh && chmod 700 /root/.ssh
-[ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C "meck-archive-vm" -f "$KEY"
-grep -q meck_deploy /root/.ssh/config 2>/dev/null || cat >> /root/.ssh/config <<CFG
+if [[ "$REPO" == git@* ]]; then
+  echo "== GitHub deploy key"
+  mkdir -p /root/.ssh && chmod 700 /root/.ssh
+  [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C "meck-archive-vm" -f "$KEY"
+  grep -q meck_deploy /root/.ssh/config 2>/dev/null || cat >> /root/.ssh/config <<CFG
 Host github.com
   IdentityFile $KEY
   IdentitiesOnly yes
 CFG
-ssh-keyscan -q github.com >> /root/.ssh/known_hosts 2>/dev/null
-github_ok() {
-  # ssh -T always exits 1 on GitHub, so check the greeting text instead.
-  local out
-  out="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -T git@github.com 2>&1 || true)"
-  grep -q "successfully authenticated" <<<"$out"
-}
-until github_ok; do
-  echo
-  echo "Add this READ-ONLY deploy key to the repo:"
-  echo "  GitHub > DiscoInfernoz/meck-pretrial-tracker > Settings > Deploy keys > Add deploy key"
-  echo "  (leave 'Allow write access' unchecked)"
-  echo
-  cat "$KEY.pub"
-  echo
-  read -rp "Press Enter once the key is added..." _
-done
+  ssh-keyscan -q github.com >> /root/.ssh/known_hosts 2>/dev/null
+  github_ok() {
+    # ssh -T always exits 1 on GitHub, so check the greeting text instead.
+    local out
+    out="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -T git@github.com 2>&1 || true)"
+    grep -q "successfully authenticated" <<<"$out"
+  }
+  until github_ok; do
+    echo
+    echo "Add this READ-ONLY deploy key to the repo:"
+    echo "  GitHub > DiscoInfernoz/meck-pretrial-tracker > Settings > Deploy keys > Add deploy key"
+    echo "  (leave 'Allow write access' unchecked)"
+    echo
+    cat "$KEY.pub"
+    echo
+    read -rp "Press Enter once the key is added..." _
+  done
+fi
 
 echo "== Code"
 if [ -d "$APP_DIR/.git" ]; then
+  git -C "$APP_DIR" remote set-url origin "$REPO"
   git -C "$APP_DIR" fetch -q origin "$BRANCH" && git -C "$APP_DIR" checkout -q "$BRANCH" && git -C "$APP_DIR" pull -q --ff-only
 else
   git clone -q -b "$BRANCH" "$REPO" "$APP_DIR"
