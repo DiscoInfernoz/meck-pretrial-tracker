@@ -6,6 +6,7 @@
     python -m archive day 2026-12-01       # (re)archive one date
     python -m archive verify [--max-days N]
     python -m archive status
+    python -m archive export               # de-identified CSVs for Tableau etc.
 
 Env: ARCHIVE_DIR (data folder), DAILY_AT (HH:MM local, default 23:30),
      REQUEST_DELAY (seconds, default 0.5), PURGE_REMOVED (1/0),
@@ -18,7 +19,7 @@ import os
 import time
 from datetime import date, datetime, timedelta
 
-from . import archiver, store
+from . import archiver, export, store
 
 
 def _next_daily(now):
@@ -41,8 +42,16 @@ def run_forever():
         now = datetime.now(archiver.LOCAL_TZ)
         try:
             if now >= next_daily:
-                archiver.daily()
-                next_daily = _next_daily(datetime.now(archiver.LOCAL_TZ))
+                next_daily = _next_daily(now + timedelta(minutes=1))
+                try:
+                    archiver.daily()
+                finally:
+                    # Export even if part of the pull failed: new backfill
+                    # days still belong in the files.
+                    try:
+                        export.export()
+                    except Exception:
+                        log.exception("export failed")
                 log.info("next nightly pull at %s", next_daily.isoformat())
                 continue
             if now - last_verify >= verify_every:
@@ -70,6 +79,7 @@ def main():
     sub.add_parser("run")
     sub.add_parser("daily")
     sub.add_parser("status")
+    sub.add_parser("export")
     b = sub.add_parser("backfill")
     b.add_argument("--max-hours", type=float)
     b.add_argument("--max-requests", type=int)
@@ -89,6 +99,8 @@ def main():
     elif a.cmd == "day":
         archiver._run("day", lambda conn, client: archiver.archive_day(
             conn, client, date.fromisoformat(a.date), refresh=True) and 1)
+    elif a.cmd == "export":
+        print(json.dumps(export.export(), indent=2))
     elif a.cmd == "verify":
         archiver.verify(a.max_days)
     else:

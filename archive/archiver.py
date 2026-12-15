@@ -28,6 +28,9 @@ HISTORY_REFRESH_DAYS = 7          # re-pull a person's stays at most this often
 # When an arrest disappears from the Sheriff's site well inside the 3-year
 # window, it was most likely expunged. By default the archive deletes it too.
 PURGE_REMOVED = os.environ.get("PURGE_REMOVED", "1") == "1"
+# Expunctions trickle in a few at a time. If more than this share of a day's
+# arrests vanish in one check, treat it as a site glitch and delete nothing.
+VERIFY_MAX_MISSING = float(os.environ.get("VERIFY_MAX_MISSING", "0.25"))
 
 log = logging.getLogger("archive")
 
@@ -280,23 +283,66 @@ def archive_person_history(conn, client, pid, force=False):
     conn.commit()
 
 
+class DayFailed(Exception):
+    """Too many items failed for a day to count as archived (site trouble)."""
+
+
 def archive_day(conn, client, day, refresh=False):
-    """Archive one arrest date. refresh=True re-pulls arrests already stored."""
-    rows = search_day(client, day)
+    """Archive one arrest date. refresh=True re-pulls arrests already stored.
+
+    A single arrest or person that keeps failing is logged in `failed_items`
+    and retried by the nightly job, instead of blocking the backfill on this
+    day forever. If most items fail, the site is probably down: the day is
+    not marked done and DayFailed is raised."""
+    rows = search_day(client, day)  # a failed search raises: day not marked
     arrests = {r["ArrestNumber"]: r for r in rows if r.get("ArrestNumber") and r.get("PID")}
+    failures, attempts = [], 0
+
+    def attempt(kind, item, fn):
+        nonlocal attempts
+        attempts += 1
+        try:
+            fn()
+        except Exception as exc:
+            conn.rollback()
+            failures.append((kind, str(item), repr(exc)[:500]))
+            log.warning("%s %s failed on %s: %s", kind, item, day, exc)
+
     for row in arrests.values():
-        archive_arrest(conn, client, row, day, refresh)
+        attempt("arrest", row["ArrestNumber"],
+                lambda row=row: archive_arrest(conn, client, row, day, refresh))
     for pid in {int(r["PID"]) for r in arrests.values()}:
         has_new = conn.execute(
             "SELECT 1 FROM arrests a WHERE a.pid=? AND a.arrest_date=? AND NOT EXISTS "
             "(SELECT 1 FROM stays s WHERE s.arrest_num=a.arrest_num)", (pid, day.isoformat())).fetchone()
-        archive_person_history(conn, client, pid, force=bool(has_new) or refresh)
+        attempt("person", pid, lambda pid=pid, force=bool(has_new) or refresh:
+                archive_person_history(conn, client, pid, force=force))
+
+    if failures and len(failures) * 2 > attempts:
+        raise DayFailed(f"{day}: {len(failures)} of {attempts} items failed; not marking done")
+    conn.execute("DELETE FROM failed_items WHERE day=?", (day.isoformat(),))
+    conn.executemany("INSERT INTO failed_items (day, kind, item, error, at) VALUES (?,?,?,?,?)",
+                     [(day.isoformat(), k, i, e, now_iso()) for k, i, e in failures])
     conn.execute("INSERT OR REPLACE INTO days (day, arrests, collected_at, verified_at) "
                  "VALUES (?,?,?,COALESCE((SELECT verified_at FROM days WHERE day=?), NULL))",
                  (day.isoformat(), len(arrests), now_iso(), day.isoformat()))
     conn.commit()
-    log.info("%s: %d arrests archived (%d requests total)", day, len(arrests), client.requests)
+    log.info("%s: %d arrests archived, %d failed items (%d requests total)", day, len(arrests),
+             len(failures), client.requests)
     return len(arrests)
+
+
+def retry_failed_days(conn, client, limit=20):
+    """Re-run days that had failed items. Stored arrests are skipped, so only
+    what's missing is fetched again."""
+    days = [date.fromisoformat(r[0]) for r in conn.execute(
+        "SELECT DISTINCT day FROM failed_items ORDER BY day DESC LIMIT ?", (limit,))]
+    for d in days:
+        try:
+            archive_day(conn, client, d)
+        except DayFailed as exc:
+            log.warning("retry: %s", exc)
+    return len(days)
 
 
 def refresh_open_stays(conn, client):
@@ -308,23 +354,28 @@ def refresh_open_stays(conn, client):
 
 def verify_day(conn, client, day):
     """Re-search an archived day. Arrests that vanished from the Sheriff's site
-    inside the retention window were most likely expunged and are purged."""
+    inside the retention window were most likely expunged and are purged.
+
+    Guard against site glitches deleting good data: if the search comes back
+    empty, or more than VERIFY_MAX_MISSING of the day's arrests are missing at
+    once, nothing is deleted and the day is left for the next verify."""
     live = {r["ArrestNumber"] for r in search_day(client, day) if r.get("ArrestNumber")}
     stored = [r["arrest_num"] for r in conn.execute(
         "SELECT arrest_num FROM arrests WHERE arrest_date=?", (day.isoformat(),))]
+    missing = [a for a in stored if a not in live]
     aged = (today_local() - day).days > RETENTION_DAYS - 30
-    removed = 0
-    for arrest_num in stored:
-        if arrest_num in live:
-            continue
+    if missing and not aged and (not live or len(missing) > VERIFY_MAX_MISSING * len(stored)):
+        log.warning("verify %s: %d of %d arrests missing at once; looks like a site problem, "
+                    "not expunctions. Nothing deleted.", day, len(missing), len(stored))
+        return 0
+    for arrest_num in missing:
         reason = "aged_out" if aged else "expunged_or_removed"
         conn.execute("INSERT INTO removals VALUES (?,?,?,?)", (arrest_num, day.isoformat(), reason, now_iso()))
         if reason == "expunged_or_removed" and PURGE_REMOVED:
             purge_arrest(conn, arrest_num)
-        removed += 1
     conn.execute("UPDATE days SET verified_at=? WHERE day=?", (now_iso(), day.isoformat()))
     conn.commit()
-    return removed
+    return len(missing)
 
 
 def purge_arrest(conn, arrest_num):
@@ -386,6 +437,7 @@ def daily():
         for d in days:
             archive_day(conn, client, d, refresh=True)
         refresh_open_stays(conn, client)
+        retry_failed_days(conn, client)
         return len(days)
     return _run("daily", job)
 
@@ -447,6 +499,7 @@ def status():
         "photo_mb": round((q("SELECT COALESCE(SUM(bytes),0) FROM photos")) / 1e6, 1),
         "arrests_missing_photo": q("SELECT COUNT(*) FROM arrests WHERE arrest_num NOT IN (SELECT arrest_num FROM photos)"),
         "removals_detected": q("SELECT COUNT(*) FROM removals"),
+        "failed_items_pending": q("SELECT COUNT(*) FROM failed_items"),
         "last_runs": [dict(r) for r in conn.execute(
             "SELECT kind, started_at, finished_at, days_done, requests, error FROM runs ORDER BY id DESC LIMIT 5")],
     }

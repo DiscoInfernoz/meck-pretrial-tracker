@@ -19,11 +19,19 @@ from the public tracker in `app/` and shares no data with it.
    reaches the Sheriff's 3-year retention limit. It is resumable: each finished
    day is recorded in `days`, so stopping and restarting loses nothing. The
    scheduler runs it in 1-hour chunks between nightly pulls.
-3. **Verify** (weekly): re-searches every archived day. An arrest that has
+3. **Failed items**: an arrest or person that still fails after retries is
+   logged in `failed_items` and retried each night, so one bad record can't
+   stall the backfill. If most of a day fails (the site is down), the day isn't
+   marked done and is tried again later.
+4. **Export** (after each nightly pull): de-identified CSVs for Tableau, Excel,
+   Power BI and similar, in `archive-data/exports/`. See `deploy/proxmox/README.md`.
+5. **Verify** (weekly): re-searches every archived day. An arrest that has
    vanished from the Sheriff's site inside the 3-year window was most likely
    **expunged**. By default the archive deletes it, along with its photo and
    linked jail stays, and logs only the arrest number in `removals`. Arrests
-   that leave because they turned 3 years old are kept.
+   that leave because they turned 3 years old are kept. If the search comes
+   back empty, or more than a quarter of a day's arrests vanish at once
+   (`VERIFY_MAX_MISSING`), it's treated as a site glitch and nothing is deleted.
 
 ## Run with Docker (Proxmox LXC or VM)
 
@@ -69,6 +77,12 @@ python3 -m archive verify
 python3 -m archive status
 ```
 
+```bash
+python3 -m archive export
+```
+
+Tests (no network): `python3 -m unittest discover -s tests -t .`
+
 Instead of `run`, you can use cron: `30 23 * * * cd /opt/meck && python3 -m archive daily`.
 Add a second cron line for `backfill --max-hours 20` until `status` shows 0 days remaining.
 
@@ -82,6 +96,7 @@ Add a second cron line for `backfill --max-hours 20` until `status` shows 0 days
 | `BACKFILL_CHUNK_HOURS` | `1` | Backfill slice length between scheduler checks |
 | `VERIFY_EVERY_DAYS` | `7` | How often to re-check archived days |
 | `PURGE_REMOVED` | `1` | Delete records the Sheriff removes inside the 3-year window |
+| `VERIFY_MAX_MISSING` | `0.25` | Above this share of a day missing at once, delete nothing |
 
 ## Expected size and time
 
@@ -91,7 +106,8 @@ people already archived aren't re-fetched in full.
 
 - **Full 3-year backfill:** about 1,100 days, roughly 5–7 days of continuous running.
 - **Disk:** about 4–5 GB for photos plus about 2 GB for the database.
-- **Ongoing:** about 10–15 minutes a night.
+- **Ongoing:** about 10–15 minutes a night at first; up to 1–2 hours once the
+  archive is full, because everyone in custody (about 2,200 people) is re-checked.
 
 ## Tables
 
@@ -105,6 +121,7 @@ people already archived aren't re-fetched in full.
 | `stay_sentences` | Sentence records per stay |
 | `photos` | Booking photo index (files under `photos/`) with SHA-256 |
 | `days`, `runs`, `removals` | Progress, run log, records that disappeared |
+| `failed_items` | Items that failed after retries, awaiting the nightly retry |
 
 Every row keeps the Sheriff's original JSON in `raw_json`, `search_json` or
 `details_json`, so fields not broken out into columns are still there.

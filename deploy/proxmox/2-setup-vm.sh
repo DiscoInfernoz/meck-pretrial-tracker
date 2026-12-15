@@ -86,5 +86,7 @@ echo "Done. The archive is running and backfilling."
 echo "  Progress:  sudo docker compose -f $APP_DIR/docker-compose.archive.yml exec archiver python -m archive status"
 echo "  Logs:      sudo docker logs -f meck-arrest-archive"
 echo "  Update:    sudo meck-update"
+echo "  Exports:   $APP_DIR/archive-data/exports/ (de-identified CSVs, rewritten nightly)"
+echo "  Next:      on the Proxmox host, run 3-backup-job.sh for off-VM backups"
 [ "$DEPLOY_TRACKER" = 1 ] && echo "  Dashboard: http://$(hostname -I | awk '{print $1}'):8080"
 exit 0

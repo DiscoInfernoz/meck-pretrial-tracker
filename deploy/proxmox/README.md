@@ -46,7 +46,21 @@ To also run the public dashboard on port 8080:
 ssh -t meck@<vm-ip> 'sudo DEPLOY_TRACKER=1 bash 2-setup-vm.sh'
 ```
 
-**3. Check progress** (from the VM):
+**3. Off-VM backups** (on the Proxmox host). The nightly database copies sit on
+the VM's own disk, so also back up the whole VM (database *and* photos) to
+other storage: a second disk, a NAS, or Proxmox Backup Server. Find the VM id
+with `qm list` and the storage name with `pvesm status --content backup`. Copy
+`3-backup-job.sh` to the host the same way as script 1, then:
+
+```bash
+VMID=<id> BACKUP_STORAGE=<storage> bash 3-backup-job.sh
+```
+
+It schedules a snapshot backup at 04:30 every night, keeping 7 daily, 4 weekly
+and 6 monthly copies. It shows up under **Datacenter → Backup**, where you can
+change it. Run one now with **Backup now** to check it works.
+
+**4. Check progress** (from the VM):
 
 ```bash
 sudo docker compose -f /opt/meck/docker-compose.archive.yml exec archiver python -m archive status
@@ -56,17 +70,73 @@ sudo docker compose -f /opt/meck/docker-compose.archive.yml exec archiver python
 sudo docker logs -f meck-arrest-archive
 ```
 
-## After setup
+## What runs by itself
+
+| When | What |
+|---|---|
+| Continuously | Backfill, working back to 3 years ago, one day at a time, until done (about 5–7 days) |
+| 23:30 nightly | Pull today and the 2 days before, refresh everyone in custody, retry items that failed |
+| After the nightly pull | Rewrite the de-identified CSV exports |
+| 03:15 nightly | Checked, compressed copy of the database to `/var/backups/meck` (keeps 7) |
+| 04:30 nightly | Proxmox snapshot of the whole VM, if you ran step 3 |
+| Weekly | Re-check archived days; delete records the Sheriff removed (expunctions) |
+
+Once the backfill finishes, the nightly pull takes longer than at first (up to
+1–2 hours), because everyone in custody, about 2,200 people, is re-checked.
+
+Check on it any time:
+
+```bash
+sudo docker compose -f /opt/meck/docker-compose.archive.yml exec archiver python -m archive status
+```
+
+`failed_items_pending` counts records that failed and will be retried nightly.
+`tail /var/log/meck-backup.log` shows the backup history.
+
+## Exploring the data
+
+Every night the archive writes de-identified CSV files to
+`/opt/meck/archive-data/exports/`:
+
+| File | One row per |
+|---|---|
+| `arrests.csv` | Arrest: date, category, bond, booking and release time, hours to release, age, sex, race, prior bookings |
+| `charges.csv` | Charge: description, class, felony/misdemeanor, bond type and amount |
+| `stays.csv` | Jail stay: booking, release, hours in custody (the person's full 3-year history) |
+| `DATA_DICTIONARY.md` | What every column means and how the files join |
+
+They contain no names, birth dates, addresses, photos, arrest numbers, jail IDs
+or case numbers. People and arrests have anonymous IDs that stay the same from
+night to night, so the files join to each other. You can generate them any time
+with `python -m archive export` (same `exec` command as above).
+
+**Copy them to your PC.** On Windows, PowerShell has `scp` built in:
+
+```bash
+scp -r meck@<vm-ip>:/opt/meck/archive-data/exports .
+```
+
+Or use WinSCP (free) to drag the folder across.
+
+**Free tools that open them:**
+
+- **Tableau Public** (free, Windows/Mac): Connect → Text file → `arrests.csv`,
+  then add `charges.csv` and relate it on `arrest_id`. Workbooks you save in
+  Tableau Public are **published openly on the web**. The CSVs are built for
+  that, but never load the archive database itself.
+- **Power BI Desktop** (free, Windows only; files stay on your PC): Get data → Text/CSV.
+- **Excel, LibreOffice Calc or Google Sheets**: open a CSV directly; use pivot tables.
+- **DB Browser for SQLite** (free): to look at the full archive, names
+  included, open a copy from `/var/backups/meck` (gunzip it first), never the
+  live file. Keep that copy on your own machine.
+
+## Updating and the rest
 
 - **Update to the latest code:** `sudo meck-update`
-- **Database backups:** nightly at 03:15 to `/var/backups/meck`, keeping 7. The
-  copies are safe to take while the archive runs.
-- **Photos and everything else:** add the VM to a Proxmox backup job
-  (Datacenter → Backup → Add, mode **Snapshot**), ideally to Proxmox Backup
-  Server or a different disk.
-- **Browse the data:** `sudo sqlite3 /opt/meck/archive-data/archive.db`, or
-  copy the file to your PC and open it in DB Browser for SQLite. Copy it from
-  a backup in `/var/backups/meck` so you don't lock the live one.
 - **Keep it private:** the archive opens no ports. If you enable the dashboard,
   keep port 8080 on your LAN, or put it behind a reverse proxy or Cloudflare
   Tunnel before making it public.
+- **Restore a database copy:** stop the archive (`sudo docker compose -f
+  /opt/meck/docker-compose.archive.yml stop`), `gunzip` a copy from
+  `/var/backups/meck` over `/opt/meck/archive-data/archive.db`, delete any
+  `archive.db-wal` and `archive.db-shm` next to it, then start the archive again.

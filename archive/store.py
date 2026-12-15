@@ -112,6 +112,15 @@ CREATE TABLE IF NOT EXISTS removals (          -- no personal data kept here
     detected_at    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS failed_items (     -- items that failed after retries
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    day            TEXT NOT NULL,         -- arrest date the item belongs to
+    kind           TEXT NOT NULL,         -- 'arrest' or 'person'
+    item           TEXT NOT NULL,         -- arrest number or pid
+    error          TEXT,
+    at             TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runs (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     kind           TEXT NOT NULL,
