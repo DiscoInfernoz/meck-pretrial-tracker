@@ -6,8 +6,9 @@ descriptions, addresses when listed, booking photos, arrest charges with bond,
 and every jail stay with its charges, court dates and sentences. It is separate
 from the public tracker in `app/` and shares no data with it.
 
-**Keep it private.** It has no web interface. Don't expose the database or the
-`archive-data/` folder to the internet.
+**Keep it private.** Its only web interface is a read-only Datasette browser on
+port 8001 for your home network (see `deploy/proxmox/README.md`). Don't expose
+that port, the database or the `archive-data/` folder to the internet.
 
 ## What it does
 

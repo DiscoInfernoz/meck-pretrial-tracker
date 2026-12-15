@@ -1,5 +1,6 @@
-# Private arrest archive. Keep this off the public internet: it has no web UI
-# and stores names, photos and addresses.
+# Private arrest archive. It stores names, photos and addresses: keep it off
+# the public internet. The read-only browser on port 8001 has no login, so it
+# is for your home network only; never forward that port on your router.
 services:
   archiver:
     build:
@@ -15,3 +16,16 @@ services:
       BACKFILL_CHUNK_HOURS: "1"
       VERIFY_EVERY_DAYS: "7"
       PURGE_REMOVED: "1"         # delete records the Sheriff removes (expunctions)
+
+  # Read-only web browser for the archive (Datasette): http://<vm-ip>:8001
+  browser:
+    build:
+      context: .
+      dockerfile: Dockerfile.datasette
+    container_name: meck-archive-browser
+    restart: unless-stopped
+    depends_on: [archiver]
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./archive-data:/data

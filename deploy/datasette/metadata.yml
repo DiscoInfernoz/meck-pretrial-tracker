@@ -1,0 +1,202 @@
+# Datasette settings for the private archive: titles, descriptions and
+# ready-made searches. Shown at http://<vm-ip>:8001. Read-only.
+title: Mecklenburg arrest archive (private)
+description_html: |-
+  <p><strong>Private. Keep this on your home network.</strong> An arrest is not a
+  conviction. Times are Eastern.</p>
+  <p>Start with a ready-made search below (scroll to <em>Queries</em>), or open a
+  table and use the filters and facets. Click <strong>CSV</strong> on any result
+  to download it.</p>
+databases:
+  archive:
+    tables:
+      people:
+        description: One row per person (PID is the Sheriff's fingerprint-based ID).
+        facets: [race, sex]
+        label_column: full_name
+      arrests:
+        description: One row per arrest. Use the person-history query to see one person's arrests with charges.
+        facets: [arrest_date, race, sex]
+        sort_desc: arrest_date
+        label_column: full_name
+      arrest_charges:
+        description: Charges on each arrest, with bond type and amount.
+        facets: [arrest_type, bond_type, process]
+      stays:
+        description: Jail bookings. Times are UTC here; the queries show Eastern time and hours in jail.
+        facets: [is_active, imprisonment_status]
+        sort_desc: committed_at
+      stay_charges:
+        description: Charges on each jail stay, with disposition, bail, court and court date.
+        facets: [disp, court]
+      stay_sentences:
+        description: Sentence records per jail stay.
+      photos:
+        description: Index of booking photo files saved on the VM.
+      days:
+        description: Arrest dates collected so far.
+        sort_desc: day
+      runs:
+        description: Collection runs (nightly pull, backfill, verify).
+        sort_desc: started_at
+      failed_items:
+        description: Records that failed to download and will be retried nightly.
+      removals:
+        description: Arrests that disappeared from the Sheriff's site (likely expunged, or older than 3 years).
+    queries:
+      find_person:
+        title: Find a person by name
+        description: Type part of a name (e.g. SMITH or JOHN SMITH). Copy a pid into "Person history".
+        sql: |-
+          select p.pid,
+                 coalesce(p.full_name, p.last_name || ', ' || p.first_name) as name,
+                 p.dob, p.race, p.sex,
+                 (select count(*) from arrests a where a.pid = p.pid) as arrests,
+                 (select max(arrest_date) from arrests a where a.pid = p.pid) as latest_arrest,
+                 (select count(*) from stays s where s.pid = p.pid) as jail_stays_3yr,
+                 (select count(*) from stays s where s.pid = p.pid and s.is_active = 1) as in_jail_now
+          from people p
+          where :name != ''
+            and (upper(coalesce(p.full_name, '')) like '%' || upper(:name) || '%'
+                 or upper(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, ''))
+                    like '%' || upper(:name) || '%'
+                 or upper(coalesce(p.last_name, '') || ', ' || coalesce(p.first_name, ''))
+                    like '%' || upper(:name) || '%')
+          order by latest_arrest desc
+          limit 500
+      person_history:
+        title: Person history (arrests, charges, jail time)
+        description: Every archived arrest for one person, newest first. Get the pid from "Find a person".
+        sql: |-
+          select a.arrest_date,
+                 coalesce(a.full_name, a.last_name || ', ' || a.first_name) as name,
+                 a.arrest_num,
+                 (select group_concat(c.description, '; ') from arrest_charges c
+                   where c.arrest_num = a.arrest_num) as charges,
+                 (select group_concat(distinct c.bond_type) from arrest_charges c
+                   where c.arrest_num = a.arrest_num) as bond_types,
+                 (select sum(cast(replace(replace(c.bond_amount, ',', ''), '$', '') as real))
+                    from arrest_charges c where c.arrest_num = a.arrest_num) as total_bond,
+                 datetime(s.committed_at, 'localtime') as booked,
+                 datetime(s.released_at, 'localtime') as released,
+                 round((julianday(s.released_at) - julianday(s.committed_at)) * 24, 1) as hours_in_jail,
+                 case when s.is_active = 1 then 'yes' else '' end as in_jail_now
+          from arrests a
+          left join stays s on s.jid = (select jid from stays x where x.arrest_num = a.arrest_num
+                                        order by x.committed_at limit 1)
+          where a.pid = :pid
+          order by a.arrest_date desc
+      jail_history:
+        title: Person's jail bookings (full 3-year record)
+        description: Every jail booking the Sheriff lists for one person, including ones before the archive's arrests.
+        sql: |-
+          select datetime(s.committed_at, 'localtime') as booked,
+                 datetime(s.released_at, 'localtime') as released,
+                 round((julianday(coalesce(s.released_at, datetime('now'))) - julianday(s.committed_at)) * 24, 1)
+                   as hours_in_jail,
+                 case when s.is_active = 1 then 'yes' else '' end as in_jail_now,
+                 s.imprisonment_status, s.arrest_num, s.jid,
+                 (select group_concat(c.description, '; ') from stay_charges c where c.jid = s.jid) as charges
+          from stays s
+          where s.pid = :pid
+          order by s.committed_at desc
+      recent_arrests:
+        title: Recent arrests
+        description: Arrests in the last N days (blank = 7), newest first.
+        sql: |-
+          select a.arrest_date,
+                 coalesce(a.full_name, a.last_name || ', ' || a.first_name) as name, a.pid,
+                 (select group_concat(c.description, '; ') from arrest_charges c
+                   where c.arrest_num = a.arrest_num) as charges,
+                 (select count(*) from arrest_charges c where c.arrest_num = a.arrest_num
+                   and upper(c.arrest_type) like 'FELONY%') as felony_charges,
+                 datetime(s.committed_at, 'localtime') as booked,
+                 datetime(s.released_at, 'localtime') as released,
+                 round((julianday(s.released_at) - julianday(s.committed_at)) * 24, 1) as hours_in_jail
+          from arrests a
+          left join stays s on s.jid = (select jid from stays x where x.arrest_num = a.arrest_num
+                                        order by x.committed_at limit 1)
+          where a.arrest_date >= date('now', 'localtime', '-' || coalesce(nullif(:days, ''), '7') || ' days')
+          order by a.arrest_date desc, booked desc
+      fast_felony_releases:
+        title: Felony arrests released quickly
+        description: Felony arrests released within N hours (blank = 24) of booking, in the last D days (blank = 30).
+        sql: |-
+          select a.arrest_date,
+                 coalesce(a.full_name, a.last_name || ', ' || a.first_name) as name, a.pid,
+                 (select group_concat(c.description, '; ') from arrest_charges c
+                   where c.arrest_num = a.arrest_num and upper(c.arrest_type) like 'FELONY%') as felony_charges,
+                 (select group_concat(distinct c.bond_type) from arrest_charges c
+                   where c.arrest_num = a.arrest_num) as bond_types,
+                 datetime(s.committed_at, 'localtime') as booked,
+                 datetime(s.released_at, 'localtime') as released,
+                 round((julianday(s.released_at) - julianday(s.committed_at)) * 24, 1) as hours_in_jail,
+                 (select count(*) from stays p where p.pid = a.pid and p.committed_at < s.committed_at)
+                   as earlier_bookings_3yr
+          from arrests a
+          join stays s on s.jid = (select jid from stays x where x.arrest_num = a.arrest_num
+                                   order by x.committed_at limit 1)
+          where s.released_at is not null
+            and (julianday(s.released_at) - julianday(s.committed_at)) * 24
+                <= cast(coalesce(nullif(:hours, ''), '24') as real)
+            and a.arrest_date >= date('now', 'localtime', '-' || coalesce(nullif(:days, ''), '30') || ' days')
+            and exists (select 1 from arrest_charges c where c.arrest_num = a.arrest_num
+                        and upper(c.arrest_type) like 'FELONY%')
+          order by hours_in_jail
+      in_jail_now:
+        title: In jail now
+        description: Archived people currently in custody, longest first.
+        sql: |-
+          select coalesce(p.full_name, p.last_name || ', ' || p.first_name) as name, s.pid,
+                 datetime(s.committed_at, 'localtime') as booked,
+                 round(julianday('now') - julianday(s.committed_at), 1) as days_in,
+                 s.imprisonment_status,
+                 (select group_concat(c.description, '; ') from stay_charges c where c.jid = s.jid) as charges
+          from stays s left join people p on p.pid = s.pid
+          where s.is_active = 1
+          order by s.committed_at
+      most_booked:
+        title: Most jail bookings (3 years)
+        description: People with the most jail bookings in the Sheriff's 3-year record.
+        sql: |-
+          select coalesce(p.full_name, p.last_name || ', ' || p.first_name) as name, s.pid,
+                 count(*) as bookings,
+                 sum(s.is_active) as in_jail_now,
+                 datetime(max(s.committed_at), 'localtime') as latest_booking,
+                 round(avg((julianday(s.released_at) - julianday(s.committed_at)) * 24), 1) as avg_hours_in_jail
+          from stays s left join people p on p.pid = s.pid
+          group by s.pid
+          having count(*) >= 3
+          order by bookings desc
+          limit 500
+      whats_new:
+        title: What's new (added or released lately)
+        description: Arrests added to the archive, and releases recorded, in the last N days (blank = 1).
+        sql: |-
+          select 'new arrest' as change, a.arrest_date as date,
+                 coalesce(a.full_name, a.last_name || ', ' || a.first_name) as name, a.pid,
+                 (select group_concat(c.description, '; ') from arrest_charges c
+                   where c.arrest_num = a.arrest_num) as details,
+                 datetime(a.first_seen, 'localtime') as recorded
+          from arrests a
+          where a.first_seen >= datetime('now', '-' || coalesce(nullif(:days, ''), '1') || ' days')
+          union all
+          select 'released', date(s.released_at, 'localtime'),
+                 coalesce(p.full_name, p.last_name || ', ' || p.first_name), s.pid,
+                 'in jail ' || round((julianday(s.released_at) - julianday(s.committed_at)) * 24, 1) || ' hours',
+                 datetime(s.fetched_at, 'localtime')
+          from stays s left join people p on p.pid = s.pid
+          where s.released_at >= datetime('now', '-' || coalesce(nullif(:days, ''), '1') || ' days')
+          order by recorded desc
+      daily_counts:
+        title: Arrests per day
+        description: Arrests, felony arrests, and jail bookings for each collected day.
+        sql: |-
+          select a.arrest_date,
+                 count(*) as arrests,
+                 sum(exists (select 1 from arrest_charges c where c.arrest_num = a.arrest_num
+                             and upper(c.arrest_type) like 'FELONY%')) as felony_arrests,
+                 sum(exists (select 1 from stays s where s.arrest_num = a.arrest_num)) as booked
+          from arrests a
+          group by a.arrest_date
+          order by a.arrest_date desc

@@ -101,6 +101,29 @@ sudo docker compose -f /opt/meck/docker-compose.archive.yml exec archiver python
 
 ## Exploring the data
 
+**In your browser (live).** Open `http://<vm-ip>:8001` on any computer on your
+home network. It's [Datasette](https://datasette.io), a read-only viewer for
+the live archive, names included: no account, nothing to install, and it can't
+change the data. Scroll to **Queries** for ready-made searches:
+
+| Query | What it shows |
+|---|---|
+| Find a person by name | People matching part of a name, with arrest counts |
+| Person history | One person's arrests with charges, bond and hours in jail |
+| Person's jail bookings | Their full 3-year booking record |
+| Recent arrests | The last N days |
+| Felony arrests released quickly | Felony arrests released within N hours |
+| In jail now | Everyone archived who is still in custody |
+| Most jail bookings | People booked 3 or more times in 3 years |
+| What's new | Arrests added and releases recorded lately |
+| Arrests per day | Daily totals |
+
+Any table or result can be filtered, sorted, and downloaded as CSV. It has no
+login, so anyone on your Wi-Fi can open it: never forward port 8001 on your
+router or expose it to the internet.
+
+**As files (de-identified).**
+
 Every night the archive writes de-identified CSV files to
 `/opt/meck/archive-data/exports/`:
 

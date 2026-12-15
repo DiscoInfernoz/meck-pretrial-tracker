@@ -1,0 +1,17 @@
+# Read-only web browser for the private archive (Datasette), LAN only.
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir "datasette==0.65.7"
+# SQLite's 'localtime' shows booking and release times in Eastern time.
+ENV TZ=America/New_York PYTHONUNBUFFERED=1
+COPY deploy/datasette/metadata.yml /srv/metadata.yml
+# Same user as the archiver, so SQLite's shared-memory file stays writable by both.
+USER 10001:10001
+EXPOSE 8001
+CMD ["datasette", "serve", "/data/archive.db", "--host", "0.0.0.0", "--port", "8001", \
+     "--metadata", "/srv/metadata.yml", \
+     "--setting", "default_page_size", "50", \
+     "--setting", "sql_time_limit_ms", "15000", \
+     "--setting", "max_returned_rows", "5000", \
+     "--setting", "facet_time_limit_ms", "2000"]
