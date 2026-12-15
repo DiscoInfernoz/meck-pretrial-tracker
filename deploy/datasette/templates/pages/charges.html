@@ -1,0 +1,38 @@
+{% extends "_layout.html" %}
+{% block title %}Charges · Meck arrest archive{% endblock %}
+{% block body %}
+{% set win = window() %}
+{% set q = request.args.get('q', '') %}
+{% set rows = sql("""
+  select c.description, count(*) as n, count(distinct a.pid) as people,
+         sum(upper(c.arrest_type) like 'FELONY%') as felony
+  from arrest_charges c join arrests a on a.arrest_num = c.arrest_num
+  where a.arrest_date >= :since and c.description is not null
+    and (:q = '' or upper(c.description) like '%' || upper(:q) || '%')
+  group by c.description order by n desc limit 300""", {"since": win.since, "q": q}) %}
+<section class="hero">
+  <div>
+    <h1>Charges</h1>
+    <p class="lede">Every charge description, most common first, {{ win.label|lower }}.</p>
+    {% with extra=('&q=' ~ (q|urlencode)) if q else '' %}{% include "_window.html" %}{% endwith %}
+    <form class="inline" action="/charges" method="get">
+      <input type="hidden" name="w" value="{{ win.key }}">
+      <label for="cq" class="sr">Filter charges</label>
+      <input id="cq" name="q" type="search" placeholder="Filter, e.g. LARCENY" value="{{ q }}">
+      <button type="submit">Filter</button>
+    </form>
+  </div>
+</section>
+<section class="card wide">
+  <div class="scroll"><table>
+    <thead><tr><th>Charge</th><th>Times charged</th><th>People</th><th>Felony</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td><a href="/charge?d={{ r['description']|urlencode }}&w={{ win.key }}">{{ r['description'] }}</a></td>
+          <td>{{ "{:,}".format(r['n']) }}</td><td>{{ "{:,}".format(r['people']) }}</td>
+          <td>{{ 'Yes' if r['felony'] else '' }}</td></tr>
+    {% else %}<tr><td colspan="4" class="empty">No charges match.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}

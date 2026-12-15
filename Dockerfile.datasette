@@ -6,11 +6,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends tzdata \
 # SQLite's 'localtime' shows booking and release times in Eastern time.
 ENV TZ=America/New_York PYTHONUNBUFFERED=1
 COPY deploy/datasette/metadata.yml /srv/metadata.yml
+COPY deploy/datasette/plugins /srv/plugins
+COPY deploy/datasette/templates /srv/templates
+COPY deploy/datasette/static /srv/static
 # Same user as the archiver, so SQLite's shared-memory file stays writable by both.
 USER 10001:10001
 EXPOSE 8001
 CMD ["datasette", "serve", "/data/archive.db", "--host", "0.0.0.0", "--port", "8001", \
      "--metadata", "/srv/metadata.yml", \
+     "--plugins-dir", "/srv/plugins", "--template-dir", "/srv/templates", \
+     "--static", "assets:/srv/static", "--static", "photos:/data/photos", \
      "--setting", "default_page_size", "50", \
      "--setting", "sql_time_limit_ms", "15000", \
      "--setting", "max_returned_rows", "5000", \

@@ -1,0 +1,33 @@
+{% extends "_layout.html" %}
+{% block title %}Search · Meck arrest archive{% endblock %}
+{% block body %}
+{% set q = (request.args.get('q', '') or '').strip() %}
+<section class="hero"><div>
+  <h1>{% if q %}People matching “{{ q }}”{% else %}Search by name{% endif %}</h1>
+  <p class="lede">Type part of a name in the box at the top: a last name, a first name, or both.</p>
+</div></section>
+{% if q %}
+{% set rows = sql("""
+  select p.pid, coalesce(p.full_name, p.last_name || ', ' || p.first_name) as name, p.dob, p.race, p.sex,
+         (select count(*) from arrests a where a.pid = p.pid) as arrests,
+         (select max(arrest_date) from arrests a where a.pid = p.pid) as latest,
+         (select count(*) from stays s where s.pid = p.pid and s.is_active = 1) as in_jail
+  from people p
+  where upper(coalesce(p.full_name, '')) like '%' || upper(:q) || '%'
+     or upper(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')) like '%' || upper(:q) || '%'
+     or upper(coalesce(p.last_name, '') || ', ' || coalesce(p.first_name, '')) like '%' || upper(:q) || '%'
+  order by latest desc limit 200""", {"q": q}) %}
+<section class="card wide">
+  <div class="scroll"><table>
+    <thead><tr><th>Name</th><th>Born</th><th>Arrests</th><th>Latest arrest</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td><a href="/person/{{ r['pid'] }}">{{ r['name'] or 'Unknown' }}</a></td><td>{{ r['dob'] or '' }}</td>
+          <td>{{ r['arrests'] }}</td><td class="nowrap">{{ r['latest'] or '' }}</td>
+          <td>{% if r['in_jail'] %}<span class="tag">In jail</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="empty">No one matches. Try just the last name.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}

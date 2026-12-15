@@ -1,0 +1,96 @@
+{% extends "_layout.html" %}
+{% block title %}Rankings · Meck arrest archive{% endblock %}
+{% block body %}
+{% set win = window() %}
+{% set NAME = "coalesce(p.full_name, p.last_name || ', ' || p.first_name)" %}
+{% set totals = sql("""
+  select count(*) as arrests, count(distinct a.pid) as people,
+         sum(exists (select 1 from arrest_charges c where c.arrest_num = a.arrest_num
+                     and upper(c.arrest_type) like 'FELONY%')) as felonies,
+         (select count(*) from stays where is_active = 1) as in_jail,
+         (select count(*) from days) as days_done,
+         (select min(day) from days) as first_day
+  from arrests a where a.arrest_date >= :since""", {"since": win.since}) %}
+{% set t = totals[0] %}
+
+<section class="hero">
+  <div>
+    <h1>Who is arrested most in Mecklenburg County</h1>
+    <p class="lede">{{ "{:,}".format(t['arrests'] or 0) }} arrests of {{ "{:,}".format(t['people'] or 0) }} people, {{ win.label|lower }}. Click any name for their full history.</p>
+    {% with extra='' %}{% include "_window.html" %}{% endwith %}
+  </div>
+  <dl class="stats">
+    <div><dt>Arrests</dt><dd>{{ "{:,}".format(t['arrests'] or 0) }}</dd></div>
+    <div><dt>Felony arrests</dt><dd>{{ "{:,}".format(t['felonies'] or 0) }}</dd></div>
+    <div><dt>In jail now</dt><dd>{{ "{:,}".format(t['in_jail'] or 0) }}</dd></div>
+    <div><dt>Days archived</dt><dd>{{ "{:,}".format(t['days_done'] or 0) }}<small> of ~1,095</small></dd></div>
+  </dl>
+</section>
+
+<div class="grid">
+{% with title="Most arrests", note="Arrests in this period", rows=sql("""
+  select a.pid, """ ~ NAME ~ """ as name, count(*) as n
+  from arrests a left join people p on p.pid = a.pid
+  where a.arrest_date >= :since group by a.pid order by n desc, max(a.arrest_date) desc limit 15""",
+  {"since": win.since}) %}{% include "_ranking.html" %}{% endwith %}
+
+{% with title="Most charges", note="Charges across all their arrests in this period", rows=sql("""
+  select a.pid, """ ~ NAME ~ """ as name, count(*) as n
+  from arrests a join arrest_charges c on c.arrest_num = a.arrest_num
+  left join people p on p.pid = a.pid
+  where a.arrest_date >= :since group by a.pid order by n desc limit 15""",
+  {"since": win.since}) %}{% include "_ranking.html" %}{% endwith %}
+
+{% with title="Most felony charges", note="Charges classed as felonies", rows=sql("""
+  select a.pid, """ ~ NAME ~ """ as name, count(*) as n
+  from arrests a join arrest_charges c on c.arrest_num = a.arrest_num
+  left join people p on p.pid = a.pid
+  where a.arrest_date >= :since and upper(c.arrest_type) like 'FELONY%'
+  group by a.pid order by n desc limit 15""",
+  {"since": win.since}) %}{% include "_ranking.html" %}{% endwith %}
+
+{% with title="Most jail bookings", note="Bookings in this period, from the Sheriff's 3-year jail record", rows=sql("""
+  select s.pid, """ ~ NAME ~ """ as name, count(*) as n
+  from stays s left join people p on p.pid = s.pid
+  where date(s.committed_at, 'localtime') >= :since
+  group by s.pid order by n desc limit 15""",
+  {"since": win.since}) %}{% include "_ranking.html" %}{% endwith %}
+</div>
+
+{% set charges = sql("""
+  select c.description, count(*) as n, count(distinct a.pid) as people
+  from arrest_charges c join arrests a on a.arrest_num = c.arrest_num
+  where a.arrest_date >= :since and c.description is not null
+  group by c.description order by n desc limit 15""", {"since": win.since}) %}
+{% set top = charges[0]['n'] if charges else 1 %}
+<section class="card wide">
+  <h2>Most common charges</h2>
+  <p class="note">Click a charge to see who was arrested for it and how fast they were released.</p>
+  <div class="bars">
+  {% for c in charges %}
+    <a class="bar" href="/charge?d={{ c['description']|urlencode }}&w={{ win.key }}">
+      <span class="label">{{ c['description'] }}</span>
+      <span class="track"><span style="width:{{ (100 * c['n'] / top)|round(1) }}%"></span></span>
+      <span class="num">{{ "{:,}".format(c['n']) }}</span>
+    </a>
+  {% else %}<p class="empty">Nothing in this period yet.</p>{% endfor %}
+  </div>
+</section>
+
+{% set recent = sql("""
+  select a.arrest_date, a.pid, """ ~ NAME ~ """ as name,
+         (select group_concat(c.description, '; ') from arrest_charges c where c.arrest_num = a.arrest_num) as charges
+  from arrests a left join people p on p.pid = a.pid
+  order by a.arrest_date desc, a.first_seen desc limit 30""") %}
+<section class="card wide">
+  <h2>Latest arrests</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Date</th><th>Name</th><th>Charges</th></tr></thead>
+    <tbody>
+    {% for r in recent %}
+      <tr><td class="nowrap">{{ r['arrest_date'] }}</td><td><a href="/person/{{ r['pid'] }}">{{ r['name'] or 'Unknown' }}</a></td><td>{{ r['charges'] or '' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}

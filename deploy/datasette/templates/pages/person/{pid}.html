@@ -1,0 +1,92 @@
+{% extends "_layout.html" %}
+{% block title %}{% set t = sql("select coalesce(full_name, last_name || ', ' || first_name) as n from people where pid = :pid", {"pid": pid}) %}{{ t[0]['n'] if t else 'Not found' }} · Meck arrest archive{% endblock %}
+{% block body %}
+{% set found = sql("select * from people where pid = :pid", {"pid": pid}) %}
+{% if not found %}{{ custom_status(404) }}
+<section class="hero"><div><h1>No one with that ID</h1><p class="lede">Try a <a href="/search">name search</a> or go back to the <a href="/home">rankings</a>.</p></div></section>
+{% else %}
+{% set p = found[0] %}
+{% set name = p['full_name'] or ((p['last_name'] or '') ~ ', ' ~ (p['first_name'] or '')) %}
+{% set photo = sql("""select ph.path from photos ph join arrests a on a.arrest_num = ph.arrest_num
+  where ph.pid = :pid order by a.arrest_date desc limit 1""", {"pid": pid}) %}
+{% set s = sql("""
+  select (select count(*) from arrests where pid = :pid) as arrests,
+         (select count(*) from arrests a join arrest_charges c on c.arrest_num = a.arrest_num where a.pid = :pid) as charges,
+         (select count(*) from arrests a join arrest_charges c on c.arrest_num = a.arrest_num
+           where a.pid = :pid and upper(c.arrest_type) like 'FELONY%') as felonies,
+         (select count(*) from stays where pid = :pid) as bookings,
+         (select count(*) from stays where pid = :pid and is_active = 1) as in_jail,
+         (select min(arrest_date) from arrests where pid = :pid) as first_arrest,
+         (select max(arrest_date) from arrests where pid = :pid) as last_arrest""", {"pid": pid})[0] %}
+
+<section class="person">
+  {% if photo %}<img class="mug" src="/{{ photo[0]['path'] }}" alt="Booking photo" width="180">{% endif %}
+  <div>
+    <h1>{{ name }}</h1>
+    <p class="lede">
+      {% if p['dob'] %}Born {{ p['dob'] }} · {% endif %}{{ p['race'] or '' }}{% if p['sex'] %} · {{ p['sex'] }}{% endif %}
+      {% if s['in_jail'] %}<span class="tag">In jail now</span>{% endif %}
+    </p>
+    <dl class="stats">
+      <div><dt>Arrests</dt><dd>{{ s['arrests'] }}</dd></div>
+      <div><dt>Charges</dt><dd>{{ s['charges'] }}</dd></div>
+      <div><dt>Felony charges</dt><dd>{{ s['felonies'] }}</dd></div>
+      <div><dt>Jail bookings (3 yr)</dt><dd>{{ s['bookings'] }}</dd></div>
+    </dl>
+    {% if s['first_arrest'] %}<p class="note">Archived arrests from {{ s['first_arrest'] }} to {{ s['last_arrest'] }}.</p>{% endif %}
+  </div>
+</section>
+
+{% set arrests = sql("""
+  select a.arrest_num, a.arrest_date,
+         strftime('%Y-%m-%d %H:%M', st.committed_at, 'localtime') as booked, strftime('%Y-%m-%d %H:%M', st.released_at, 'localtime') as released,
+         (julianday(st.released_at) - julianday(st.committed_at)) * 24 as h, st.is_active
+  from arrests a
+  left join stays st on st.jid = (select jid from stays x where x.arrest_num = a.arrest_num order by x.committed_at limit 1)
+  where a.pid = :pid order by a.arrest_date desc""", {"pid": pid}) %}
+<section class="card wide">
+  <h2>Arrests</h2>
+  {% for a in arrests %}
+  {% set ch = sql("select description, arrest_type, bond_type, bond_amount from arrest_charges where arrest_num = :n order by seq", {"n": a['arrest_num']}) %}
+  <article class="arrest">
+    <header>
+      <strong>{{ a['arrest_date'] }}</strong>
+      <span class="muted">Arrest {{ a['arrest_num'] }}</span>
+      {% if a['is_active'] %}<span class="tag">Still in jail</span>
+      {% elif a['released'] %}<span>Released after {{ hours(a['h']) }}</span>
+      {% elif not a['booked'] %}<span class="muted">Not booked into jail</span>{% endif %}
+    </header>
+    <div class="scroll"><table>
+      <thead><tr><th>Charge</th><th>Class</th><th>Bond</th><th>Amount</th></tr></thead>
+      <tbody>
+      {% for c in ch %}
+        <tr><td><a href="/charge?d={{ (c['description'] or '')|urlencode }}&w=all">{{ c['description'] or '' }}</a></td>
+            <td>{{ c['arrest_type'] or '—' }}</td><td>{{ c['bond_type'] or '' }}</td><td>{{ c['bond_amount'] or '' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </article>
+  {% else %}<p class="empty">No arrests archived yet; see jail bookings below.</p>{% endfor %}
+</section>
+
+{% set stays = sql("""
+  select strftime('%Y-%m-%d %H:%M', committed_at, 'localtime') as booked, strftime('%Y-%m-%d %H:%M', released_at, 'localtime') as released,
+         (julianday(coalesce(released_at, datetime('now'))) - julianday(committed_at)) * 24 as h,
+         is_active, imprisonment_status, jid
+  from stays where pid = :pid order by committed_at desc""", {"pid": pid}) %}
+<section class="card wide">
+  <h2>Jail bookings</h2>
+  <p class="note">Everything the Sheriff lists for the last 3 years, including bookings from before the archive's arrests.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Booked</th><th>Released</th><th>Time in jail</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for st in stays %}
+      <tr><td class="nowrap">{{ st['booked'] or '' }}</td>
+          <td class="nowrap">{% if st['is_active'] %}<span class="tag">In jail</span>{% else %}{{ st['released'] or '' }}{% endif %}</td>
+          <td>{{ hours(st['h']) }}</td><td>{{ st['imprisonment_status'] or '' }}</td></tr>
+    {% else %}<tr><td colspan="4" class="empty">No jail bookings on record.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}

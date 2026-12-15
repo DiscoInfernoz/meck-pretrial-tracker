@@ -102,7 +102,10 @@ sudo docker compose -f /opt/meck/docker-compose.archive.yml exec archiver python
 ## Exploring the data
 
 **In your browser (live).** Open `http://<vm-ip>:8001` on any computer on your
-home network. It's [Datasette](https://datasette.io), a read-only viewer for
+home network. The home page ranks people by arrests, charges, felony charges
+and jail bookings (last 30 days, 12 months or all 3 years); click a name for
+their full history with booking photo, or a charge to see everyone arrested for
+it. Underneath is [Datasette](https://datasette.io), a read-only viewer for
 the live archive, names included: no account, nothing to install, and it can't
 change the data. Scroll to **Queries** for ready-made searches:
 

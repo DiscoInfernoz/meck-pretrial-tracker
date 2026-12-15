@@ -1,0 +1,55 @@
+{% extends "_layout.html" %}
+{% set d = request.args.get('d', '') %}
+{% block title %}{{ d or 'Charge' }} · Meck arrest archive{% endblock %}
+{% block body %}
+{% set win = window() %}
+{% if not d %}{{ custom_redirect('/charges') }}{% endif %}
+{% set s = sql("""
+  select count(distinct a.arrest_num) as arrests, count(distinct a.pid) as people,
+         avg(case when st.released_at is not null
+                  then (julianday(st.released_at) - julianday(st.committed_at)) * 24 end) as avg_h,
+         sum(case when st.released_at is not null
+                   and (julianday(st.released_at) - julianday(st.committed_at)) * 24 <= 24 then 1 else 0 end) as within_24h,
+         sum(case when st.released_at is not null then 1 else 0 end) as released
+  from arrest_charges c join arrests a on a.arrest_num = c.arrest_num
+  left join stays st on st.jid = (select jid from stays x where x.arrest_num = a.arrest_num order by x.committed_at limit 1)
+  where c.description = :d and a.arrest_date >= :since""", {"d": d, "since": win.since})[0] %}
+
+<section class="hero">
+  <div>
+    <h1>{{ d }}</h1>
+    <p class="lede">{{ s['arrests'] }} arrests of {{ s['people'] }} people, {{ win.label|lower }}.</p>
+    {% with extra='&d=' ~ (d|urlencode) %}{% include "_window.html" %}{% endwith %}
+  </div>
+  <dl class="stats">
+    <div><dt>Average time in jail</dt><dd>{{ hours(s['avg_h']) or '—' }}</dd></div>
+    <div><dt>Released within 24 h</dt><dd>{% if s['released'] %}{{ (100 * s['within_24h'] / s['released'])|round|int }}%{% else %}—{% endif %}</dd></div>
+  </dl>
+</section>
+
+{% set rows = sql("""
+  select a.arrest_date, a.pid, coalesce(p.full_name, p.last_name || ', ' || p.first_name) as name,
+         c.bond_type, c.bond_amount,
+         (julianday(st.released_at) - julianday(st.committed_at)) * 24 as h, st.is_active,
+         (select count(*) from arrests z where z.pid = a.pid) as total_arrests
+  from arrest_charges c join arrests a on a.arrest_num = c.arrest_num
+  left join people p on p.pid = a.pid
+  left join stays st on st.jid = (select jid from stays x where x.arrest_num = a.arrest_num order by x.committed_at limit 1)
+  where c.description = :d and a.arrest_date >= :since
+  order by a.arrest_date desc limit 500""", {"d": d, "since": win.since}) %}
+<section class="card wide">
+  <h2>Arrests for this charge</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Date</th><th>Name</th><th>Bond</th><th>Time in jail</th><th>All their arrests</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td class="nowrap">{{ r['arrest_date'] }}</td>
+          <td><a href="/person/{{ r['pid'] }}">{{ r['name'] or 'Unknown' }}</a></td>
+          <td>{{ r['bond_type'] or '' }} {{ r['bond_amount'] or '' }}</td>
+          <td>{% if r['is_active'] %}<span class="tag">In jail</span>{% else %}{{ hours(r['h']) }}{% endif %}</td>
+          <td>{{ r['total_arrests'] }}</td></tr>
+    {% else %}<tr><td colspan="5" class="empty">No arrests for this charge in this period.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Meck arrest archive{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/home">Meck arrest archive</a>
+  <form class="search" action="/search" method="get">
+    <label for="q" class="sr">Search by name</label>
+    <input id="q" name="q" type="search" placeholder="Search a name" value="{{ request.args.get('q', '') if request else '' }}">
+    <button type="submit">Search</button>
+  </form>
+  <nav><a href="/home">Rankings</a><a href="/charges">Charges</a><a href="/archive">Tables</a></nav>
+</header>
+<main>
+{% block body %}{% endblock %}
+</main>
+<footer class="foot">Private archive for your home network. An arrest is not a conviction. Times are Eastern.</footer>
+</body>
+</html>

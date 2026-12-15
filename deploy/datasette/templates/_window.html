@@ -1,0 +1,3 @@
+<div class="window" role="group" aria-label="Time period">
+{% for k, opt in win.options.items() %}<a href="?w={{ k }}{{ extra or '' }}" class="{{ 'on' if k == win.key else '' }}">{{ opt[0] }}</a>{% endfor %}
+</div>

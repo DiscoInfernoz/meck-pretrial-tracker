@@ -4,7 +4,9 @@ title: Mecklenburg arrest archive (private)
 description_html: |-
   <p><strong>Private. Keep this on your home network.</strong> An arrest is not a
   conviction. Times are Eastern.</p>
-  <p>Start with a ready-made search below (scroll to <em>Queries</em>), or open a
+  <p><a href="/home">Rankings home page</a> · <a href="/charges">All charges</a> ·
+  <a href="/search">Search by name</a></p>
+  <p>Or start with a ready-made search below (scroll to <em>Queries</em>), or open a
   table and use the filters and facets. Click <strong>CSV</strong> on any result
   to download it.</p>
 databases:

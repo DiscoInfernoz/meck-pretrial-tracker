@@ -1,0 +1,11 @@
+<section class="card rank">
+  <h2>{{ title }}</h2>
+  <p class="note">{{ note }}</p>
+  {% if rows %}
+  <ol>
+  {% for r in rows %}
+    <li><a href="/person/{{ r['pid'] }}"><span class="name">{{ r['name'] or 'Unknown' }}</span><span class="num">{{ r['n'] }}</span></a></li>
+  {% endfor %}
+  </ol>
+  {% else %}<p class="empty">Nothing in this period yet.</p>{% endif %}
+</section>
