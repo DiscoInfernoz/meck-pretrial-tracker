@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run on the PROXMOX HOST as root. Creates a Debian 13 VM sized for the
-# arrest archive: 2 vCPU, 2 GB RAM, 40 GB disk.
+# arrest archive and its Datasette browser: 2 vCPU, 4 GB RAM, 40 GB disk.
 #
 #   SSH_KEY=~/.ssh/authorized_keys ./1-create-vm.sh
 #
@@ -11,7 +11,7 @@ set -euo pipefail
 VMID="${VMID:-$(pvesh get /cluster/nextid)}"
 NAME="${NAME:-meck-archive}"
 CORES="${CORES:-2}"
-MEMORY_MB="${MEMORY_MB:-2048}"
+MEMORY_MB="${MEMORY_MB:-4096}"
 DISK_GB="${DISK_GB:-40}"
 STORAGE="${STORAGE:-local-lvm}"          # where the VM disk goes
 BRIDGE="${BRIDGE:-vmbr0}"

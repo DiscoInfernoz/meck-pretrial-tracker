@@ -3,7 +3,7 @@
 Creates a small Debian 13 VM and runs the private arrest archive in Docker.
 The public dashboard is optional.
 
-**VM size:** 2 vCPU, 2 GB RAM, 40 GB disk. The full 3-year archive needs about
+**VM size:** 2 vCPU, 4 GB RAM, 40 GB disk (2 GB is too tight once the Datasette browser runs too). The full 3-year archive needs about
 6–7 GB (photos plus database), and the rest covers the OS, Docker and 7 days of
 database backups. The work is light; most of the time it waits between polite
 requests.

@@ -1,6 +1,14 @@
 # Private arrest archive. It stores names, photos and addresses: keep it off
 # the public internet. The read-only browser on port 8001 has no login, so it
 # is for your home network only; never forward that port on your router.
+# Cap each container's log at 3 files of 10 MB. Docker's default keeps every
+# line forever, which would slowly fill the VM's disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   archiver:
     build:
@@ -8,6 +16,7 @@ services:
       dockerfile: Dockerfile.archive
     container_name: meck-arrest-archive
     restart: unless-stopped
+    logging: *logging
     volumes:
       - ./archive-data:/archive
     environment:
@@ -24,6 +33,7 @@ services:
       dockerfile: Dockerfile.datasette
     container_name: meck-archive-browser
     restart: unless-stopped
+    logging: *logging
     depends_on: [archiver]
     ports:
       - "8001:8001"
